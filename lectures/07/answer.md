@@ -78,25 +78,24 @@
 
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
 
-- どこまで進んだか：基礎 / 実装 / 発展1 / 発展2
-- やったこと：
+- どこまで進んだか：基礎 / 実装
+- やったこと：Terraform で simplechat（36 リソース）を自分の AWS アカウントにデプロイし、画面・API・ログで動作を確かめた。基礎の記録（動作・公開範囲・構成・月額試算）を書き、実装で `maxTokens` を 512 から 100 に変えて再デプロイし、元に戻した。
 - 基礎の記録（動作・公開範囲・構成・月額試算。実装・発展1・発展2 は下の欄に書きます）：
-  - 月額試算：
-  - 前提：利用者100人 × 1日10回 × 20日 = 20,000回/月。Nova Lite(us.amazon.nova-lite-v1:0)。ログの usage は、入力52・出力98トークン(2回目の質問)。
-  - 単価：入力 $0.06/100万トークン、出力 $0.24/100万トークン(公式料金ページで確認した値に書き換える)。
-  - 推論の月額：20,000 × (52 × 0.06/10^6 + 98 × 0.24/10^6) ≈ $0.53(無料利用枠は引いていない)。
-  - ほか(Lambda・API Gateway・CloudFront・S3・CloudWatch Logs)：利用量に応じた料金がかかる。無料利用枠の条件は別に確認する。
-- AI ツールを使った箇所と、自分で確かめた範囲：
-- 気づき・疑問：
+  - 動作：2026-12-02、ログで確認。使ったモデルは `us.amazon.nova-lite-v1:0`（us-east-1）。「こんにちは」で入力3・出力36トークン、「天気」で入力52・出力98トークン。実行時間は約1.3〜2.7秒（Billed 1345〜3038 ms）、メモリは128MBのうち最大90MB。
+  - 公開範囲：画面（CloudFront の URL）は、URL を知っていれば誰でも開ける。ただし、ログインしないとチャットは使えない。API（API Gateway の `/chat`）は Cognito の認証つきで、トークンなしで呼ぶと `HTTP/2 401`。サインアップは、管理者が作成したユーザーだけ。
+  - 構成：`terraform state list` で確認。画面の配信は CloudFront（`aws_cloudfront_distribution.website`）、画面ファイルの保存は S3（`aws_s3_bucket.website` と `aws_s3_object.*`）、認証は Cognito（`aws_cognito_user_pool.chatbot`）、API の入口は API Gateway（`aws_api_gateway_rest_api.chatbot`、Cognito の authorizer 付き）、アプリの処理は Lambda（`aws_lambda_function.chat`）、ログは CloudWatch Logs（`aws_cloudwatch_log_group.chat_lambda`）。回答の生成は Bedrock の Nova Lite で、専用のリソースはなく、IAM の権限（`aws_iam_role_policy.chat_lambda_bedrock`）と Lambda の環境変数 `MODEL_ID` で呼び出す。
+  - 月額試算：利用者100人 × 1日10回 × 20日 = 20,000回/月と仮定。単価は Nova Lite の入力 $0.06・出力 $0.24（どちらも100万トークンあたり。公式ページで確認した値に書き換える）。推論の月額 = 20,000 ×（入力 × 入力単価 ＋ 出力 × 出力単価）。「天気」（入力52・出力98）の規模なら約 $0.53、出力が上限の512トークンに達する長い回答（入力10）なら約 $2.47。出力の長さが月額を左右する。Lambda・API Gateway・CloudFront・S3・CloudWatch Logs の料金は含めていない（無料利用枠の条件は別に確認する）。
+  - AI ツールを使った箇所と、自分で確かめた範囲：手順の説明、`answer.md` の文面の下書き、月額試算の計算に Claude を使った。コマンドの実行、plan と apply の結果、ログの数値は、自分の環境で実行して確かめた。単価は、公式ページで照合する。
+  - 気づき・疑問：詳しい質問だと、変更前の512トークンでも回答が途中で切れた。maxTokens は、回答の長さと実行時間（料金）の両方に効く。会話を続けると、履歴が入力トークンに含まれて増える。
 
 ### 実装 の記録
 
 <!-- 実装まで進んだら書きます。 -->
 
-- 変更したところと理由：
-- plan の差分（最後の行と、変わるリソース）：
-- 変更の前後の結果（同じ質問での違い）：
-- 戻し方と、戻した結果：
+- 変更したところと理由：`simplechat/lambda/index.py` 195行目の `maxTokens` を 512 から 100 に変更した。出力の上限を下げると、1か所の変更で、回答の途中打ち切りと出力トークン数・実行時間の変化を観察できるため。
+- plan の差分（最後の行と、変わるリソース）：変わるのは `aws_lambda_function.chat` の `source_code_hash` だけ（update in-place）。最後の行は「Plan: 0 to add, 1 to change, 0 to destroy.」S3・CloudFront の削除や置き換えは出なかった。
+- 変更の前後の結果（同じ質問での違い）：質問は「日本の四季について、詳しく説明してください。」。変更前は outputTokens 512、Duration 5846 ms で、回答は「文化的特徴」の途中まで出た。変更後は outputTokens 100、Duration 2902 ms で、回答は「春」の途中で終わった。どちらも stopReason は max_tokens（変更前から、この質問は 512 でも上限に達していた）。inputTokens は 10 → 537 に増えたが、同じ会話を続けたため履歴が入力に含まれたからで、変更の影響ではない。
+- 戻し方と、戻した結果：`git restore simplechat/lambda/index.py` で戻し、plan（1 to change）と apply をした。同じ質問で outputTokens が 512 に戻り、回答も変更前と同じ位置で終わった（Duration 5565 ms）。
 
 ### 発展1 の記録
 
