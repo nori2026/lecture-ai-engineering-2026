@@ -88,10 +88,10 @@
 
 <!-- 実装まで進んだら書きます。 -->
 
-- 変更したところと理由：
-- plan の差分（最後の行と、変わるリソース）：
-- 変更の前後の結果（同じ質問での違い）：
-- 戻し方と、戻した結果：
+- 変更したところと理由：`simplechat/lambda/index.py` 195行目の `maxTokens` を 512 から 100 に変更した。出力の上限を下げると、1か所の変更で、回答の途中打ち切りと出力トークン数・実行時間の変化を観察できるため。
+- plan の差分（最後の行と、変わるリソース）：変わるのは `aws_lambda_function.chat` の `source_code_hash` だけ（update in-place）。最後の行は「Plan: 0 to add, 1 to change, 0 to destroy.」S3・CloudFront の削除や置き換えは出なかった。
+- 変更の前後の結果（同じ質問での違い）：質問は「日本の四季について、詳しく説明してください。」。変更前は outputTokens 512、Duration 5846 ms で、回答は「文化的特徴」の途中まで出た。変更後は outputTokens 100、Duration 2902 ms で、回答は「春」の途中で終わった。どちらも stopReason は max_tokens（変更前から、この質問は 512 でも上限に達していた）。inputTokens は 10 → 537 に増えたが、同じ会話を続けたため履歴が入力に含まれたからで、変更の影響ではない。
+- 戻し方と、戻した結果：`git restore simplechat/lambda/index.py` で戻し、plan（1 to change）と apply をした。同じ質問で outputTokens が 512 に戻り、回答も変更前と同じ位置で終わった（Duration 5565 ms）。
 
 ### 発展1 の記録
 
